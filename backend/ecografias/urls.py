@@ -5,6 +5,7 @@ from rest_framework.routers import DefaultRouter
 from .ai_views import (
     ai_service_health,
     anomalias_cerebrales,
+    revisar_imagen,
     analyze_ultrasound_with_ai,
     circunferencia_cefalica,
     crear_ecografia_desde_ia,
@@ -26,6 +27,7 @@ urlpatterns = [
     path("plano-anatomico/", plano_anatomico, name="plano-anatomico"),
     path("circunferencia-cefalica/", circunferencia_cefalica, name="circunferencia-cefalica"),
     path("anomalias-cerebrales/", anomalias_cerebrales, name="anomalias-cerebrales"),
+    path("revisar-imagen/", revisar_imagen, name="revisar-imagen"),
     # Router — debe ir DESPUES de los paths fijos para evitar colisión de rutas
     path("", include(router.urls)),
 ]

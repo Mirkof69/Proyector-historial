@@ -143,18 +143,25 @@ def test_respuesta_de_circunferencia_trae_edad_y_plano():
 @hay_imagenes
 def test_plano_por_la_api_acierta_como_en_el_notebook():
     """ESPERADO: ≈ 92,7% de aciertos. Muestra de 600 imágenes de prueba al
-    azar (semilla fija); se exige ≥ 89%."""
+    azar (semilla fija); se exige ≥ 89% sobre las que el filtro de entrada deja
+    pasar. El filtro puede rechazar alguna (422): se cuentan aparte y se exige
+    que no pasen del 1 % (09/12/2026: 1 de 600, un Doppler materno del plano
+    «otro» tomado por ovario)."""
     prueba = _prueba("Planos").sample(600, random_state=2026)
-    aciertos = 0
+    aciertos = rechazadas = 0
     for _, fila in prueba.iterrows():
         r = cliente.post("/api/plano-anatomico",
                          files={"file": (Path(fila["ruta"]).name, _png(DATOS / fila["ruta"]), "image/png")})
+        if r.status_code == 422:
+            rechazadas += 1
+            continue
         assert r.status_code == 200, r.text
         cuerpo = r.json()
         assert sum(cuerpo["probabilidades"].values()) == pytest.approx(1, abs=0.01)
         aciertos += cuerpo["plano"] == fila["plano"]
-    exactitud = aciertos / len(prueba)
-    print(f"\nExactitud por la API: {exactitud:.1%}")
+    exactitud = aciertos / (len(prueba) - rechazadas)
+    print(f"\nExactitud por la API: {exactitud:.1%}; rechazadas por el filtro: {rechazadas} de {len(prueba)}")
+    assert rechazadas / len(prueba) <= 0.01
     assert exactitud >= 0.89
 
 

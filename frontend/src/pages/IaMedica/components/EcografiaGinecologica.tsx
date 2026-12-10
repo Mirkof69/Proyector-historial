@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert, Button, Card, Col, Descriptions, Image, InputNumber, Progress, Radio, Row, Space, Tag, Typography, Upload,
+  Alert, Button, Card, Col, Collapse, Descriptions, Image, Progress, Radio, Row, Space, Spin, Tag, Typography, Upload,
 } from 'antd';
-import type { UploadFile } from 'antd';
-import { UploadOutlined, WomanOutlined } from '@ant-design/icons';
+import { InboxOutlined, ScanOutlined, WomanOutlined } from '@ant-design/icons';
 import api, { API_URL } from '../../../services/api';
-import { useAntdApp } from '../../../hooks/useMessage';
+import type { RechazoImagen } from '../../../services/iaMedicaService';
 import { mensajeDeError } from '../../../services/partoDetalleService';
 import { PacienteSelect } from '../../../components/clinico/SelectoresClinicos';
+import { CampoTamanoPixel, pixelEsInvalido, rechazoDeError, TarjetaRechazo } from './AyudaImagenIA';
+import '../IaMedica.css';
 
-const { Text, Paragraph } = Typography;
+const { Text } = Typography;
 
 export type TareaGinecologica = 'ovario' | 'mioma' | 'ovario-pco';
 
@@ -33,9 +34,9 @@ export interface ResultadoGinecologico {
 }
 
 const TAREAS: { valor: TareaGinecologica; nombre: string; ayuda: string }[] = [
-  { valor: 'ovario', nombre: 'Masa ovárica', ayuda: 'Dibuja la lesión, sugiere su tipo (8 clases) y avisa si parece maligna.' },
-  { valor: 'mioma', nombre: 'Mioma uterino', ayuda: 'Ubica el mioma en un útero que lo tiene. No sirve para descartarlo.' },
-  { valor: 'ovario-pco', nombre: 'Ovario poliquístico', ayuda: 'Normal, folículo dominante o morfología poliquística.' },
+  { valor: 'ovario', nombre: 'Masa ovárica', ayuda: 'Dibuja la lesión, sugiere su tipo y avisa si parece maligna.' },
+  { valor: 'mioma', nombre: 'Mioma uterino', ayuda: 'Ubica y dibuja el mioma.' },
+  { valor: 'ovario-pco', nombre: 'Ovario poliquístico', ayuda: 'Normal, folículo dominante o poliquístico.' },
 ];
 
 const pct = (v?: number) => (v === undefined || v === null ? '—' : `${(v * 100).toFixed(1)} %`);
@@ -47,41 +48,55 @@ const ETIQUETAS_MEDIDA: Record<string, string> = {
   alto_px: 'Alto del mioma (px)',
 };
 
+/** Qué hacer con el resultado, en una línea. */
+const recomendacion = (r: ResultadoGinecologico): string => {
+  if (r.malignidad?.alarma) return 'Derivar a ginecología oncológica para confirmar (marcadores y estudio dirigido).';
+  if (r.tarea === 'mioma') {
+    return r.mioma_ubicado ? 'Correlacionar con la clínica (sangrado, dolor) y seguimiento según tamaño.'
+      : 'Si hay sospecha clínica, repetir con otro corte del útero.';
+  }
+  if (r.tarea === 'ovario-pco' && /poliqu/i.test(r.categoria_probable ?? '')) {
+    return 'Correlacionar con los criterios de Rotterdam (ciclos, andrógenos) antes de diagnosticar SOP.';
+  }
+  return 'Seguimiento según criterio del especialista.';
+};
+
 /**
  * Ecografía ginecológica con redes entrenadas con datos reales (microservicio
- * de IA, app/ginecologia.py). Cada resultado muestra cuánto acertó la red en
- * pacientes que no vio, y sus límites. Con una paciente elegida, la imagen y el
- * análisis quedan en su historial.
+ * de IA, app/ginecologia.py). El filtro de entrada rechaza las imágenes que no
+ * son ginecológicas o no se leen, con el motivo y qué hacer. Con una paciente
+ * elegida, la imagen y el análisis quedan en su historial.
  */
 const EcografiaGinecologica: React.FC<{ onGuardado?: () => void }> = ({ onGuardado }) => {
-  const { message } = useAntdApp();
   const [tarea, setTarea] = useState<TareaGinecologica>('ovario');
-  const [archivo, setArchivo] = useState<UploadFile | null>(null);
+  const [archivo, setArchivo] = useState<File | null>(null);
   const [pixel, setPixel] = useState<number | null>(null);
   const [resultado, setResultado] = useState<ResultadoGinecologico | null>(null);
+  const [rechazo, setRechazo] = useState<RechazoImagen | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [paciente, setPaciente] = useState<{ id: number; nombre: string } | null>(null);
   const [guardadoEn, setGuardadoEn] = useState<string | null>(null);
   const [vistaPrevia, setVistaPrevia] = useState('');
-  const fichero = archivo?.originFileObj;
+  const [analizando, setAnalizando] = useState(false);
 
   // La vista previa local del archivo se libera al cambiarla o al salir.
   useEffect(() => {
-    if (!fichero) { setVistaPrevia(''); return undefined; }
-    const url = URL.createObjectURL(fichero);
+    if (!archivo) { setVistaPrevia(''); return undefined; }
+    const url = URL.createObjectURL(archivo);
     setVistaPrevia(url);
     return () => URL.revokeObjectURL(url);
-  }, [fichero]);
+  }, [archivo]);
 
-  const limpiar = () => { setResultado(null); setGuardadoEn(null); };
-  const [analizando, setAnalizando] = useState(false);
+  const limpiar = () => { setResultado(null); setGuardadoEn(null); setRechazo(null); setError(null); };
 
   const analizar = async () => {
-    if (!archivo?.originFileObj) return;
+    if (!archivo) return;
     const datos = new FormData();
-    datos.append('file', archivo.originFileObj);
-    if (pixel) datos.append('tamano_pixel_mm', String(pixel));
+    datos.append('file', archivo);
+    if (pixel && tarea !== 'ovario-pco') datos.append('tamano_pixel_mm', String(pixel));
     if (paciente) datos.append('paciente_id', String(paciente.id));
     setAnalizando(true);
+    limpiar();
     try {
       const { data } = await api.post<ResultadoGinecologico>(`/ia/ginecologia/${tarea}/`, datos,
         { headers: { 'Content-Type': 'multipart/form-data' } });
@@ -89,8 +104,9 @@ const EcografiaGinecologica: React.FC<{ onGuardado?: () => void }> = ({ onGuarda
       setGuardadoEn(data.guardado && paciente ? paciente.nombre : null);
       if (data.guardado) onGuardado?.();
     } catch (e) {
-      limpiar();
-      message.error(mensajeDeError(e, 'No se pudo analizar la ecografía'));
+      const r = rechazoDeError(e);
+      if (r) setRechazo(r);
+      else setError(mensajeDeError(e, 'No se pudo analizar la ecografía'));
     } finally {
       setAnalizando(false);
     }
@@ -100,143 +116,155 @@ const EcografiaGinecologica: React.FC<{ onGuardado?: () => void }> = ({ onGuarda
   const medidas = Object.entries(resultado?.medidas ?? {}).filter(([k]) => k in ETIQUETAS_MEDIDA);
 
   return (
-    <Row gutter={[16, 16]}>
-      <Col xs={24} lg={10}>
-        <Card title={<Space><WomanOutlined />Ecografía ginecológica</Space>}>
-          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-            <div>
-              <Text strong>¿Qué quiere analizar?</Text>
-              <Radio.Group
-                style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}
-                value={tarea}
-                onChange={(e) => { setTarea(e.target.value); limpiar(); }}
-              >
-                {TAREAS.map((t) => <Radio key={t.valor} value={t.valor}>{t.nombre}</Radio>)}
-              </Radio.Group>
-              <Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>{ayuda}</Paragraph>
-            </div>
-            <Upload
-              accept="image/png,image/jpeg,image/bmp"
-              maxCount={1}
-              beforeUpload={() => false}
-              fileList={archivo ? [archivo] : []}
-              onChange={({ fileList }) => { setArchivo(fileList[0] ?? null); limpiar(); }}
+    <Card title={<span><WomanOutlined /> Ecografía ginecológica</span>}>
+      <Row gutter={[16, 16]}>
+        <Col xs={24} md={10} className="ia-redes-columna">
+          <div>
+            <span className="ia-redes-etiqueta" id="tarea-gine">¿Qué quiere analizar?</span>
+            <Radio.Group
+              aria-labelledby="tarea-gine"
+              className="ia-opciones-verticales"
+              value={tarea}
+              onChange={(e) => { setTarea(e.target.value); limpiar(); }}
             >
-              <Button icon={<UploadOutlined />}>Elegir la imagen de la ecografía</Button>
-            </Upload>
-            {vistaPrevia && <img className="ia-vista-previa" src={vistaPrevia} alt="Ecografía elegida" />}
-            <div>
-              <Text>Paciente</Text>
-              <PacienteSelect
-                placeholder="Buscar paciente por nombre o CI"
-                value={paciente?.id}
-                onChange={(id, p) => {
-                  setPaciente(id ? { id, nombre: p?.nombre_completo ?? `Paciente ${id}` } : null);
-                  setGuardadoEn(null);
-                }}
+              {TAREAS.map((t) => <Radio key={t.valor} value={t.valor}>{t.nombre}</Radio>)}
+            </Radio.Group>
+            <p className="ia-ayuda">{ayuda}</p>
+          </div>
+          <Upload.Dragger
+            accept=".png,.jpg,.jpeg,.bmp,.dcm,.dicom"
+            maxCount={1}
+            showUploadList={false}
+            beforeUpload={(f) => { setArchivo(f); limpiar(); return false; }}
+          >
+            <p className="ant-upload-drag-icon"><InboxOutlined /></p>
+            <p className="ant-upload-text">{archivo ? archivo.name : 'Arrastre una ecografía o haga clic'}</p>
+            <p className="ant-upload-hint">PNG, JPG o DICOM · máx. 10 MB</p>
+          </Upload.Dragger>
+          <div>
+            <label htmlFor="gine-paciente" className="ia-redes-etiqueta">Paciente</label>
+            <PacienteSelect
+              placeholder="Buscar paciente por nombre o CI"
+              value={paciente?.id}
+              onChange={(id, p) => {
+                setPaciente(id ? { id, nombre: p?.nombre_completo ?? `Paciente ${id}` } : null);
+                setGuardadoEn(null);
+              }}
+            />
+            <p className="ia-ayuda">
+              {paciente ? 'El análisis quedará en su historial.' : 'Sin paciente se analiza pero no se guarda.'}
+            </p>
+          </div>
+          {tarea !== 'ovario-pco' && <CampoTamanoPixel id="gine-pixel" valor={pixel} onChange={setPixel} />}
+          <Button type="primary" block icon={<ScanOutlined />} loading={analizando}
+            disabled={!archivo || (tarea !== 'ovario-pco' && pixelEsInvalido(pixel))} onClick={analizar}>
+            Analizar
+          </Button>
+        </Col>
+        <Col xs={24} md={14} className="ia-redes-columna">
+          {vistaPrevia ? (
+            <img className="ia-vista-previa" src={vistaPrevia} alt="Ecografía elegida" />
+          ) : (
+            <p className="ia-texto-secundario">Elija el tipo de análisis y suba una ecografía ginecológica.</p>
+          )}
+        </Col>
+      </Row>
+
+      <div className="ia-resultado" aria-live="polite">
+        {analizando && <Spin tip="Analizando la imagen…"><div className="ia-resultado-espera" /></Spin>}
+        {rechazo && <TarjetaRechazo rechazo={rechazo} />}
+        {error && <Alert type="error" showIcon message="No se pudo analizar" description={error} />}
+        {guardadoEn && <Alert type="success" showIcon message={`Guardado en el historial de ${guardadoEn}`} />}
+        {resultado && (
+          <Space direction="vertical" size="middle" className="ia-ancho-completo">
+            {resultado.malignidad && (
+              <Alert
+                // Sin alarma no es «verde»: la red no detecta todos los carcinomas.
+                type={resultado.malignidad.alarma ? 'error' : 'info'}
+                showIcon
+                message={resultado.malignidad.alarma
+                  ? 'Alarma: rasgos compatibles con carcinoma seroso de alto grado'
+                  : 'Sin alarma de malignidad (no la descarta)'}
+                description={`Probabilidad ${pct(resultado.malignidad.probabilidad)} · detecta el `
+                  + `${pct(resultado.malignidad.sensibilidad_medida)} de los carcinomas.`}
               />
-              <Paragraph type="secondary" className="ia-sin-margen">
-                {paciente ? 'El análisis quedará en su historial.' : 'Sin paciente se analiza pero no se guarda.'}
-              </Paragraph>
-            </div>
-            {tarea !== 'ovario-pco' && (
-              <div>
-                <Text>Milímetros por píxel (opcional)</Text>
-                <InputNumber
-                  aria-label="Milímetros por píxel"
-                  style={{ width: '100%', marginTop: 4 }}
-                  min={0.01} max={2} step={0.01} value={pixel}
-                  onChange={(v) => setPixel(v)}
-                  placeholder="Del ecógrafo o del DICOM; sin él, la medida sale en píxeles"
-                />
-              </div>
             )}
-            <Button type="primary" block loading={analizando} disabled={!archivo} onClick={analizar}>
-              Analizar
-            </Button>
+            {resultado.hallazgos.map((h) => <Alert key={h} type="warning" showIcon message={h} />)}
+            {resultado.mioma_ubicado === false && (
+              <Alert type="info" showIcon message="La red no ubicó un mioma en esta imagen. Eso no descarta que lo haya." />
+            )}
+            {resultado.lesion_encontrada === false && (
+              <Alert type="info" showIcon message="No se encontró una lesión: el tipo se calculó con la imagen entera." />
+            )}
+            <Alert type="info" showIcon={false} message={<><Text strong>Recomendación: </Text>{recomendacion(resultado)}</>} />
+
+            <Row gutter={[16, 16]}>
+              <Col xs={24} md={11}>
+                <Image.PreviewGroup>
+                  <Row gutter={8}>
+                    {vistaPrevia && (
+                      <Col span={12}><Text type="secondary">Original</Text><Image src={vistaPrevia} alt="Ecografía original" /></Col>
+                    )}
+                    {resultado.superposicion_url && (
+                      <Col span={12}>
+                        <Text type="secondary">Lo que vio la red</Text>
+                        <Image src={urlMedia(resultado.superposicion_url)} alt="Ecografía con la lesión dibujada" />
+                      </Col>
+                    )}
+                  </Row>
+                </Image.PreviewGroup>
+              </Col>
+              <Col xs={24} md={13}>
+                <Space direction="vertical" className="ia-ancho-completo">
+                  {(resultado.tipo_probable || resultado.categoria_probable) && (
+                    <div>
+                      <Text type="secondary">{resultado.tipo_probable ? 'Tipo probable' : 'Resultado'}</Text>
+                      <div><Tag color="blue" className="ia-etiqueta-grande">
+                        {resultado.tipo_probable ?? resultado.categoria_probable}
+                      </Tag></div>
+                      {resultado.probabilidades?.slice(0, 3).map((p) => (
+                        <div key={p.tipo ?? p.categoria}>
+                          <Text>{p.tipo ?? p.categoria}</Text>
+                          <Progress percent={Math.round(p.probabilidad * 1000) / 10} size="small" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {medidas.length > 0 && (
+                    <Descriptions size="small" column={1} bordered>
+                      {medidas.map(([k, v]) => (
+                        <Descriptions.Item key={k} label={ETIQUETAS_MEDIDA[k]}>{String(v)}</Descriptions.Item>
+                      ))}
+                    </Descriptions>
+                  )}
+                  {resultado.avisos
+                    // La tarjeta de malignidad ya dice que no hay alarma y cuántos carcinomas detecta.
+                    .filter((a) => !(resultado.malignidad && a.startsWith('Sin alarma de malignidad')))
+                    .map((a) => <Alert key={a} type="info" message={a} />)}
+                  <Collapse ghost size="small" items={[{
+                    key: 'tecnico',
+                    label: 'Detalles técnicos',
+                    children: (
+                      <Space direction="vertical" size={4}>
+                        {resultado.modelos.map((m) => (
+                          <Text key={m.archivo} type="secondary"><Text strong>{m.archivo}</Text>{m.dataset ? ` · ${m.dataset}` : ''}</Text>
+                        ))}
+                        {resultado.malignidad?.especificidad_medida != null && (
+                          <Text type="secondary">
+                            Malignidad: alarma desde {pct(resultado.malignidad.umbral)}; especificidad medida{' '}
+                            {pct(resultado.malignidad.especificidad_medida)}.
+                          </Text>
+                        )}
+                      </Space>
+                    ),
+                  }]} />
+                </Space>
+              </Col>
+            </Row>
           </Space>
-        </Card>
-      </Col>
-
-      <Col xs={24} lg={14}>
-        {!resultado ? (
-          <Card>
-            <Paragraph type="secondary" style={{ margin: 0 }}>
-              Elija el tipo de análisis y una imagen. El resultado es un apoyo: la conducta la decide el especialista.
-            </Paragraph>
-          </Card>
-        ) : (
-          <Card title="Resultado">
-            <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-              {guardadoEn && <Alert type="success" showIcon message={`Guardado en el historial de ${guardadoEn}`} />}
-              {resultado.malignidad && (
-                <Alert
-                  // Sin alarma no es «verde»: la red no detecta todos los carcinomas.
-                  type={resultado.malignidad.alarma ? 'error' : 'info'}
-                  showIcon
-                  message={resultado.malignidad.alarma
-                    ? 'Alarma: rasgos compatibles con carcinoma seroso de alto grado'
-                    : 'Sin alarma de malignidad (no la descarta)'}
-                  description={`Probabilidad ${pct(resultado.malignidad.probabilidad)} (alarma desde ${pct(resultado.malignidad.umbral)}). `
-                    + `En pacientes que la red no vio: detectó el ${pct(resultado.malignidad.sensibilidad_medida)} de los carcinomas, `
-                    + `con ${pct(resultado.malignidad.especificidad_medida)} de especificidad.`}
-                />
-              )}
-              {resultado.hallazgos.map((h) => <Alert key={h} type="warning" showIcon message={h} />)}
-
-              {(resultado.tipo_probable || resultado.categoria_probable) && (
-                <div>
-                  <Text type="secondary">{resultado.tipo_probable ? 'Tipo probable' : 'Categoría probable'}</Text>
-                  <div><Tag color="blue" style={{ fontSize: 15, padding: '4px 10px' }}>
-                    {resultado.tipo_probable ?? resultado.categoria_probable}
-                  </Tag></div>
-                  <Space direction="vertical" style={{ width: '100%', marginTop: 8 }}>
-                    {resultado.probabilidades?.map((p) => (
-                      <div key={p.tipo ?? p.categoria}>
-                        <Text>{p.tipo ?? p.categoria}</Text>
-                        <Progress percent={Math.round(p.probabilidad * 1000) / 10} size="small" />
-                      </div>
-                    ))}
-                  </Space>
-                </div>
-              )}
-
-              {resultado.mioma_ubicado === false && (
-                <Alert type="info" showIcon message="La red no ubicó un mioma en esta imagen. Eso no descarta que lo haya." />
-              )}
-              {resultado.lesion_encontrada === false && (
-                <Alert type="info" showIcon message="La red no encontró una lesión: el tipo se calculó con la imagen entera." />
-              )}
-
-              {medidas.length > 0 && (
-                <Descriptions size="small" column={{ xs: 1, sm: 2 }} bordered>
-                  {medidas.map(([k, v]) => (
-                    <Descriptions.Item key={k} label={ETIQUETAS_MEDIDA[k]}>{String(v)}</Descriptions.Item>
-                  ))}
-                </Descriptions>
-              )}
-
-              <Row gutter={8}>
-                {vistaPrevia && <Col span={12}><Text type="secondary">Original</Text><Image src={vistaPrevia} alt="Ecografía original" /></Col>}
-                {resultado.superposicion_url && (
-                  <Col span={12}>
-                    <Text type="secondary">Lo que vio la red</Text>
-                    <Image src={urlMedia(resultado.superposicion_url)} alt="Ecografía con la lesión dibujada" />
-                  </Col>
-                )}
-              </Row>
-
-              {resultado.avisos.map((a) => <Alert key={a} type="info" message={a} />)}
-
-              <Text type="secondary">
-                Redes usadas: {resultado.modelos.map((m) => m.archivo).join(', ')}
-                {resultado.modelos[0]?.dataset ? ` · datos: ${resultado.modelos.map((m) => m.dataset).join(' · ')}` : ''}
-              </Text>
-            </Space>
-          </Card>
         )}
-      </Col>
-    </Row>
+      </div>
+    </Card>
   );
 };
 

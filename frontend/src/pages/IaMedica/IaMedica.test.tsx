@@ -71,6 +71,8 @@ describe('IaMedica - análisis con redes medidas', () => {
     (iaMedicaService.getEstadisticas as jest.Mock).mockResolvedValue({});
     (iaMedicaService.clasificarPlano as jest.Mock).mockResolvedValue(null);
     (iaMedicaService.detectarAnomaliasCerebrales as jest.Mock).mockResolvedValue(null);
+    // La imagen pasa el filtro de entrada: sin rechazo ni avisos.
+    (iaMedicaService.revisarImagen as jest.Mock).mockResolvedValue({ aceptada: true, avisos: [] });
     // jsdom no implementa las URL de objeto: la vista previa local de la imagen las usa.
     URL.createObjectURL = jest.fn(() => 'blob:vista-previa');
     URL.revokeObjectURL = jest.fn();
@@ -102,7 +104,9 @@ describe('IaMedica - análisis con redes medidas', () => {
     await clicEnFila('Analizar con IA');
     expect(await screen.findByText('251.3 mm ± 4.41')).toBeInTheDocument();
     expect(screen.getByText('66.2 mm ± 1.61')).toBeInTheDocument();
-    expect(screen.getByText('plano_anatomico_fetal_planes')).toBeInTheDocument();
+    // La red que produjo la medida va en «Detalles técnicos», cerrado por defecto.
+    await userEvent.click(screen.getByText('Detalles técnicos'));
+    expect(await screen.findByText('plano_anatomico_fetal_planes')).toBeInTheDocument();
   });
 
   it('muestra la longitud del fémur y la circunferencia abdominal con su margen', async () => {
@@ -155,6 +159,21 @@ describe('IaMedica - análisis con redes medidas', () => {
     await elegirImagen();
     await userEvent.click(screen.getByRole('button', { name: /^(scan )?Analizar$/ }));
     expect(await screen.findByText('Posible anomalía: Fosa posterior')).toBeInTheDocument();
+  });
+
+  it('una imagen borrosa se rechaza con el motivo y no llega a las redes', async () => {
+    (iaMedicaService.revisarImagen as jest.Mock).mockResolvedValue({
+      aceptada: false, codigo: 'imagen_ilegible', titulo: 'Imagen borrosa o pixelada',
+      mensaje: 'La imagen no tiene detalle suficiente para medir.',
+      recomendacion: 'Exporte la imagen original del ecógrafo.', tipo_detectado: 'ilegible', confianza: 0.98,
+    });
+    renderPagina();
+    await elegirImagen();
+    await userEvent.click(screen.getByRole('button', { name: /^(scan )?Analizar$/ }));
+    expect(await screen.findByText('Imagen no analizada: Imagen borrosa o pixelada')).toBeInTheDocument();
+    expect(screen.getByText('Exporte la imagen original del ecógrafo.')).toBeInTheDocument();
+    expect(iaMedicaService.analyzeWithAI).not.toHaveBeenCalled();
+    expect(iaMedicaService.uploadImagen).not.toHaveBeenCalled();
   });
 
   it('el historial reabre el análisis guardado con los datos de la paciente', async () => {

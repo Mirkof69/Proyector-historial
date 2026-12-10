@@ -70,7 +70,7 @@ def _guardar_en_historial(request, archivo, paciente_id, tarea: str, datos: dict
 @api_view(["POST"])
 @permission_classes([FetalMedicalPermission, EsSoloMedico])
 def analisis_ginecologico(request, tarea: str):
-    from ecografias.ai_views import obtener_url_ia, preparar_respuesta_ia
+    from ecografias.ai_views import obtener_url_ia, preparar_respuesta_ia, respuesta_de_error_ia
 
     if tarea not in TAREAS:
         return Response({"error": f"Análisis desconocido. Use uno de: {', '.join(TAREAS)}."},
@@ -89,9 +89,7 @@ def analisis_ginecologico(request, tarea: str):
         return Response({"error": "El servicio de IA no responde. Compruebe que está en marcha (puerto 8001)."},
                         status=status.HTTP_503_SERVICE_UNAVAILABLE)
     if r.status_code != 200:
-        es_json = r.headers.get("content-type", "").startswith("application/json")
-        detalle = r.json().get("detail") if es_json else r.text
-        return Response({"error": detalle or "No se pudo analizar la imagen."}, status=r.status_code)
+        return respuesta_de_error_ia(r)
     datos = r.json()
     try:
         from auditoria.models import RegistroAuditoria

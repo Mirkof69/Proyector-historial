@@ -60,6 +60,21 @@ class AnguloProgresionTest(TestCase):
         self.assertEqual(r.status_code, 503)
         self.assertIn("8001", r.json()["error"])
 
+    def test_imagen_rechazada_por_el_filtro_llega_con_el_motivo_y_donde_analizarla(self):
+        """Una ecografía fetal en Partos: antes llegaba un objeto y la pantalla mostraba «[object Object]»."""
+        rechazo = {"aceptada": False, "codigo": "es_fetal", "titulo": "Es una ecografía fetal",
+                   "mensaje": "Este análisis necesita una ecografía intraparto.",
+                   "recomendacion": "Analícela en Análisis CNN (IA) → pestaña «Ecografía»."}
+        respuesta = mock.Mock(status_code=422, headers={"content-type": "application/json"})
+        respuesta.json.return_value = {"detail": rechazo}
+        with mock.patch("partos.views_intraparto.requests.post", return_value=respuesta):
+            r = self.cliente().post(URL, {"file": _png()}, format="multipart")
+        self.assertEqual(r.status_code, 422)
+        self.assertIsInstance(r.json()["error"], str)
+        self.assertIn("Es una ecografía fetal", r.json()["error"])
+        self.assertIn("pestaña «Ecografía»", r.json()["error"])
+        self.assertEqual(r.json()["rechazo"]["codigo"], "es_fetal")
+
     def test_sin_imagen_400(self):
         self.assertEqual(self.cliente().post(URL, {}, format="multipart").status_code, 400)
 

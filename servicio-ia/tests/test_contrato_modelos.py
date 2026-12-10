@@ -39,6 +39,7 @@ CLAVES = {
                             "prueba.malignidad.especificidad"],
     "segmentacion_mioma": ["mioma_prueba.mioma_encontrado_iou_0_5", "imagenes_prueba", "pacientes_prueba"],
     "clasificador_ovario_pco": ["prueba.exactitud", "prueba.exactitud_ic95", "prueba.imagenes"],
+    "filtro_imagen": ["exactitud", "imagenes_prueba"],
 }
 
 

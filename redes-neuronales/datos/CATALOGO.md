@@ -111,6 +111,30 @@ Datos tabulares (no son imágenes):
 El modelo supervisado de peso al nacer usa sus propios datos en
 `../entrenamiento/redes_ecografia_real/datos/`.
 
+## Filtro de entrada de imágenes (añadido el 09/12/2026)
+
+Red que decide, antes de medir, qué tipo de imagen es: ecografía fetal,
+intraparto, de ovario, de útero, otra cosa, o ecografía ilegible. Código y
+ficha en `../entrenamiento/filtro_imagen/` (ver su LEEME.md). Versión 4
+(09/12/2026). Imágenes sin copias (miniatura 16×16), partidas 75/10/15 por
+imagen.
+
+| Clase | De dónde |
+|---|---|
+| Fetal | FETAL_PLANES_DB, fetal-ultrasound-brain, HC18, Fetal Abdominal, Fetal Brain Abnormalities, tórax (FOCUS), biometría multicéntrica, translucencia nucal + 148 imágenes web (ver abajo) |
+| Intraparto | IUGC MICCAI 2024 (PSFH) |
+| Ovario | MMOTU y ovario poliquístico (Borna et al. 2025) |
+| Útero | Miomas (Mendeley Data) |
+| No es ecografía | **Imagenette** (`extraidos/no_ecografia/imagenette2-160`, subconjunto de ImageNet de fast.ai, licencia Apache 2.0) + 3.000 documentos, tablas, gráficos y pantallas **dibujados por programa** (`sinteticas.py`) |
+| Ilegible | **No hay base pública.** Se fabrica al entrenar dañando ecografías reales (pixelado, desenfoque, JPEG calidad 1–4, casi negra, ruido) |
+
+`crudos/imagenes_web_sin_verificar/`: placenta previa, oligohidramnios y
+caras fetales bajadas de la web.
+- Desde la v4 se parten **por caso clínico**: 148 imágenes para entrenar
+  (con peso ×20) y 73 para la prueba externa.
+- Su etiqueta no está verificada por un especialista. Sirven para que la red
+  vea otros ecógrafos, no como verdad clínica.
+
 ## Datos NO fiables — no usar para entrenar ni para medir
 
 `crudos/imagenes_web_sin_verificar/`: imágenes sueltas de la web (Radiopaedia y

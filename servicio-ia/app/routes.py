@@ -26,8 +26,13 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
+from . import ginecologia as modulo_ginecologia
+from . import medidas_plausibles
 from .config import IMAGE_CONFIG
+from .ecografia_real import ARCHIVO_CEREBRO, ARCHIVO_HC, ARCHIVO_PLANO
 from .ecografia_real import redes as redes_reales
+from .filtro_imagen import AMBITOS, filtro
+from .filtro_imagen import ANALISIS as ANALISIS_FILTRO
 from .preprocessing import PILImagePreprocessor as ImagePreprocessor
 from .biometria import biometria
 from .ginecologia import ginecologia
@@ -38,33 +43,71 @@ router = APIRouter(prefix="/api", tags=["AI Analysis"])
 preprocessor = ImagePreprocessor()
 
 
-def _calidad(imagen) -> tuple[dict, list[str]]:
-    """Calidad y aspecto de la imagen: no bloquean, se informan como avisos."""
-    avisos = []
-    calidad = preprocessor.calculate_image_quality(imagen)
-    if calidad.get("resolucion_baja"):
-        avisos.append(f"Resolución baja ({calidad.get('ancho_px')}×{calidad.get('alto_px')} px): "
-                      "las medidas pueden ser menos precisas.")
-    if not preprocessor.looks_like_ultrasound(imagen).get("parece_ecografia", True):
-        avisos.append("La imagen tiene colores de fotografía, no de ecografía en escala de grises: "
-                      "verifique que el archivo sea una ecografía.")
-    return calidad, avisos
+CUADERNO_REDES = "redes-neuronales/entrenamiento/redes_ecografia_real/redes_ecografia_real.ipynb"
+
+
+def _sin_red(nombre: str, como_generarla: str | None = None) -> HTTPException:
+    detalle = f"La red {nombre} no está instalada en este servidor."
+    if como_generarla:
+        detalle += f" Se genera con {como_generarla} y se copia a modelos-ia/redes/."
+    return HTTPException(status_code=503, detail=detalle)
+
+
+async def _exigir(imagen, ambito: str, analisis: str | None = None) -> dict:
+    """Filtro de entrada: 422 con el motivo y dónde analizarla si la imagen no corresponde."""
+    revision = await run_in_threadpool(filtro.revisar, imagen, ambito, analisis)
+    if not revision["aceptada"]:
+        raise HTTPException(status_code=422, detail=revision)
+    return revision
+
+
+def _pixel(tamano_pixel_mm: float | None, pixel_dicom: float | None) -> tuple[float | None, list[str]]:
+    """El que escribió el usuario manda; si no hay, el de la cabecera DICOM."""
+    if tamano_pixel_mm is not None and not (0.01 <= tamano_pixel_mm <= 2.0):
+        raise HTTPException(status_code=400, detail="tamano_pixel_mm fuera de rango (0,01–2,0 mm por píxel).")
+    if tamano_pixel_mm is None and pixel_dicom and 0.01 <= pixel_dicom <= 2.0:
+        return pixel_dicom, [f"Tamaño de píxel leído del DICOM: {pixel_dicom:g} mm."]
+    return tamano_pixel_mm, []
+
+
+def _resumen_revision(revision: dict) -> dict:
+    return {k: revision[k] for k in ("revisada", "tipo_detectado", "descripcion_tipo", "confianza", "ancho_px",
+                                     "alto_px")
+            if k in revision}
 
 
 async def _analisis_completo(file: UploadFile, tamano_pixel_mm: float | None) -> dict:
     from .analisis_ecografia import analizar
 
-    if tamano_pixel_mm is not None and not (0.01 <= tamano_pixel_mm <= 2.0):
-        raise HTTPException(status_code=400, detail="tamano_pixel_mm fuera de rango (0,01–2,0 mm por píxel).")
-    imagen = await _leer_imagen(file)
-    calidad, avisos = _calidad(imagen)
+    imagen, pixel_dicom = await _leer(file)
+    tamano_pixel_mm, avisos_pixel = _pixel(tamano_pixel_mm, pixel_dicom)
+    if not redes_reales.disponible(ARCHIVO_PLANO):
+        raise _sin_red("de plano anatómico", CUADERNO_REDES)
+    revision = await _exigir(imagen, "obstetrica", "fetal")
+    calidad = preprocessor.calculate_image_quality(imagen)
     try:
         informe = await run_in_threadpool(analizar, imagen, tamano_pixel_mm)
     except FileNotFoundError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
-    informe["avisos"] = avisos + informe["avisos"]
+    informe["avisos"] = (revision["avisos"] + avisos_pixel + informe["avisos"]
+                         + medidas_plausibles.avisos(informe["medidas"], tamano_pixel_mm))
     return {"status": "success", "fuente": "redes_medidas", "filename": file.filename,
-            "image_quality": calidad, **informe}
+            "image_quality": calidad, "revision_imagen": _resumen_revision(revision),
+            "tamano_pixel_mm": tamano_pixel_mm, **informe}
+
+
+@router.post("/revisar-imagen", summary="¿La imagen es del tipo pedido y se puede leer? (filtro de entrada)")
+async def revisar_imagen(file: UploadFile = File(...), ambito: str = Form("obstetrica"),
+                         analisis: str | None = Form(None)) -> dict:
+    """Devuelve `aceptada` y, si no, el motivo (`codigo`, `titulo`, `mensaje`,
+    `recomendacion`, `donde_analizar`). Ámbitos: obstetrica, ginecologica.
+    Análisis (opcional): fetal, intraparto, ovario, ovario-pco, mioma."""
+    if ambito not in AMBITOS:
+        raise HTTPException(status_code=400, detail=f"Ámbito desconocido. Use uno de: {', '.join(AMBITOS)}")
+    if analisis is not None and analisis not in ANALISIS_FILTRO:
+        raise HTTPException(status_code=400, detail=f"Análisis desconocido. Use uno de: {', '.join(ANALISIS_FILTRO)}")
+    imagen, _ = await _leer(file)
+    return await run_in_threadpool(filtro.revisar, imagen, ambito, analisis)
 
 
 @router.post("/analyze", summary="Análisis completo de la ecografía con las redes medidas")
@@ -92,10 +135,17 @@ async def segmentar(tarea: str, file: UploadFile = File(...), tamano_pixel_mm: f
     if tarea not in TAREAS_OBSTETRICAS:
         raise HTTPException(status_code=404,
                             detail=f"Tarea desconocida. Use una de: {', '.join(TAREAS_OBSTETRICAS)}")
-    imagen = await _leer_imagen(file)
+    imagen, pixel_dicom = await _leer(file)
+    tamano_pixel_mm, avisos_pixel = _pixel(tamano_pixel_mm, pixel_dicom)
+    if not segmentacion.disponible(tarea):
+        raise _sin_red(f"de segmentación de {tarea}")
+    await _exigir(imagen, "obstetrica", "intraparto" if tarea == "intraparto" else "fetal")
     try:
         if tarea == "cabeza":
-            return await run_in_threadpool(segmentacion.medir_cabeza, imagen, tamano_pixel_mm)
+            r = await run_in_threadpool(segmentacion.medir_cabeza, imagen, tamano_pixel_mm)
+            r["avisos"] = avisos_pixel + r.get("avisos", []) + medidas_plausibles.avisos(
+                r.get("medidas", {}), tamano_pixel_mm)
+            return r
         if tarea == "torax":
             return await run_in_threadpool(segmentacion.medir_torax, imagen)
         if tarea == "intraparto":
@@ -108,13 +158,17 @@ async def segmentar(tarea: str, file: UploadFile = File(...), tamano_pixel_mm: f
 async def _medir_biometria(tarea: str, file: UploadFile, tamano_pixel_mm: float | None) -> dict:
     # Rutas explícitas (no «/biometria/{tarea}»): esa forma capturaba la ruta ya
     # existente /biometria/circunferencia-cefalica y la dejaba en 404.
-    if tamano_pixel_mm is not None and not (0.01 <= tamano_pixel_mm <= 2.0):
-        raise HTTPException(status_code=400, detail="tamano_pixel_mm fuera de rango (0,01–2,0 mm por píxel).")
-    imagen = await _leer_imagen(file)
+    imagen, pixel_dicom = await _leer(file)
+    tamano_pixel_mm, avisos_pixel = _pixel(tamano_pixel_mm, pixel_dicom)
+    if not biometria.disponible(tarea):
+        raise _sin_red(f"de biometría ({tarea})")
+    await _exigir(imagen, "obstetrica", "fetal")
     try:
-        return await run_in_threadpool(biometria.medir, tarea, imagen, tamano_pixel_mm)
+        r = await run_in_threadpool(biometria.medir, tarea, imagen, tamano_pixel_mm)
     except FileNotFoundError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
+    r["avisos"] = avisos_pixel + r.get("avisos", []) + medidas_plausibles.avisos(r.get("medidas", {}), tamano_pixel_mm)
+    return r
 
 
 @router.post("/biometria/longitud-femur", summary="Longitud del fémur (red de puntos, datos de 4 hospitales)")
@@ -139,25 +193,41 @@ async def analizar_ginecologia(tarea: str, file: UploadFile = File(...),
     las métricas medidas de las redes que la produjeron."""
     if tarea not in GINECOLOGIA:
         raise HTTPException(status_code=404, detail=f"Tarea desconocida. Use una de: {', '.join(GINECOLOGIA)}")
-    if tamano_pixel_mm is not None and not (0.01 <= tamano_pixel_mm <= 2.0):
-        raise HTTPException(status_code=400, detail="tamano_pixel_mm fuera de rango (0,01–2,0 mm por píxel).")
-    imagen = await _leer_imagen(file)
+    imagen, pixel_dicom = await _leer(file)
+    tamano_pixel_mm, avisos_pixel = _pixel(tamano_pixel_mm, pixel_dicom)
+    seg = modulo_ginecologia.segmentacion  # la que usan las redes ginecológicas
+    necesarias = {"ovario": ginecologia.disponible("ovario") and seg.disponible("ovario"),
+                  "mioma": seg.disponible("mioma"),
+                  "ovario-pco": ginecologia.disponible("ovario_pco")}
+    if not necesarias[tarea]:
+        raise _sin_red(f"ginecológica ({tarea})")
+    revision = await _exigir(imagen, "ginecologica", tarea)
     funcion = getattr(ginecologia, GINECOLOGIA[tarea])
     try:
         if tarea == "ovario-pco":
-            return await run_in_threadpool(funcion, imagen)
-        return await run_in_threadpool(funcion, imagen, tamano_pixel_mm)
+            r = await run_in_threadpool(funcion, imagen)
+        else:
+            r = await run_in_threadpool(funcion, imagen, tamano_pixel_mm)
     except FileNotFoundError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
+    r["avisos"] = (revision["avisos"] + avisos_pixel + r.get("avisos", [])
+                   + medidas_plausibles.avisos(r.get("medidas", {}), tamano_pixel_mm))
+    r["revision_imagen"] = _resumen_revision(revision)
+    return r
 
 
 @router.get("/modelos", summary="Redes disponibles y sus métricas medidas")
 async def modelos() -> dict:
-    return redes_reales.estado() | segmentacion.estado() | ginecologia.estado() | biometria.estado()
+    return (redes_reales.estado() | segmentacion.estado() | ginecologia.estado() | biometria.estado()
+            | filtro.estado())
 
 
 async def _leer_imagen(file: UploadFile):
-    """Valida extensión y tamaño y devuelve la imagen como array RGB."""
+    return (await _leer(file))[0]
+
+
+async def _leer(file: UploadFile):
+    """Valida extensión y tamaño; devuelve la imagen RGB y el tamaño de píxel del DICOM (o None)."""
     filename = file.filename or ""
     ext = os.path.splitext(filename)[1].lower()
     allowed: list = IMAGE_CONFIG["allowed_extensions"]  # type: ignore[assignment]
@@ -171,9 +241,11 @@ async def _leer_imagen(file: UploadFile):
             detail=f"Archivo muy grande. Máximo: {max_size // 1024 // 1024} MB",
         )
     try:
-        return preprocessor.load_image(content, ext)
+        imagen = preprocessor.load_image(content, ext)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    pixel = medidas_plausibles.pixel_de_dicom(content) if ext in (".dcm", ".dicom") else None
+    return imagen, pixel
 
 
 @router.post(
@@ -187,9 +259,16 @@ async def medir_circunferencia_cefalica(
     """Mide la circunferencia cefálica sobre un corte transtalámico y deriva la
     edad gestacional con Hadlock 1984. Error medido: 7,0 mm de media sobre 146
     imágenes de 117 madres que la red no vio (R² 0,978)."""
+    if not (0.01 <= tamano_pixel_mm <= 2.0):
+        raise HTTPException(status_code=400, detail="tamano_pixel_mm fuera de rango (0,01–2,0 mm por píxel).")
     imagen = await _leer_imagen(file)
+    if not redes_reales.disponible(ARCHIVO_HC):
+        raise _sin_red("de circunferencia cefálica", CUADERNO_REDES)
+    await _exigir(imagen, "obstetrica", "fetal")
     try:
-        return await run_in_threadpool(redes_reales.medir_circunferencia, imagen, tamano_pixel_mm)
+        r = await run_in_threadpool(redes_reales.medir_circunferencia, imagen, tamano_pixel_mm)
+        r["avisos"] = r.get("avisos", []) + medidas_plausibles.avisos(r, tamano_pixel_mm)
+        return r
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except FileNotFoundError as e:
@@ -204,6 +283,9 @@ async def clasificar_plano_anatomico(file: UploadFile = File(...)) -> dict:
     """Abdomen, cerebro, fémur, tórax, cuello uterino materno u otro.
     Exactitud medida: 92,7% sobre 5.271 imágenes de 896 madres no vistas."""
     imagen = await _leer_imagen(file)
+    if not redes_reales.disponible(ARCHIVO_PLANO):
+        raise _sin_red("de plano anatómico", CUADERNO_REDES)
+    await _exigir(imagen, "obstetrica", "fetal")
     try:
         return await run_in_threadpool(redes_reales.clasificar_plano, imagen)
     except FileNotFoundError as e:
@@ -220,6 +302,9 @@ async def detectar_anomalias_cerebrales(file: UploadFile = File(...)) -> dict:
     medidas (validación cruzada agrupada y prueba externa de falsos positivos)
     vienen en `modelo.metricas_prueba`."""
     imagen = await _leer_imagen(file)
+    if not redes_reales.disponible(ARCHIVO_CEREBRO):
+        raise _sin_red("de anomalías cerebrales", "redes-neuronales/entrenamiento/patologias_cerebrales/exportar.py")
+    await _exigir(imagen, "obstetrica", "fetal")
     try:
         return await run_in_threadpool(redes_reales.detectar_anomalia_cerebral, imagen)
     except FileNotFoundError as e:

@@ -28,11 +28,21 @@ export const RUTA_CTG = '/dashboard/ia-medica/imagenes?pestana=cardiotocografia'
 const PASOS_ANALIZAR = 'Análisis CNN (IA) → pestaña «Ecografía» → recuadro «Redes entrenadas con ecografías reales»: '
   + 'suba la imagen y pulse «Analizar». También en cada ecografía guardada, pestaña «IA medida».';
 const PASOS_INFORME = (corte: string) => 'Análisis CNN (IA) → pestaña «Ecografía» → suba un corte '
-  + `${corte}, escriba el tamaño de píxel y pulse «Informe completo». `
+  + `${corte}, escriba el tamaño de píxel y pulse «Analizar». `
   + 'También en cada ecografía guardada, pestaña «IA medida».';
 const SIN_PIXEL = 'Sin el tamaño de píxel (lo da el ecógrafo o la cabecera DICOM) la medida sale en píxeles.';
 
 export const FICHAS: Record<string, FichaModelo> = {
+  filtro_imagen: {
+    grupo: 'obstetricia', red: 'cnn',
+    queHace: 'Revisa cada imagen antes de medirla: dice si es una ecografía obstétrica, una ginecológica, otra cosa '
+      + '(foto, documento, captura de pantalla) o una ecografía borrosa o pixelada. Si no corresponde a la pantalla, '
+      + 'no se analiza y se explica el motivo y qué hacer.',
+    limites: ['Las imágenes ilegibles con las que aprendió se fabricaron dañando ecografías reales.',
+      'Ecografías de equipos que no conoce pueden pasar con un aviso en lugar de rechazarse.',
+      'No vio radiografías, tomografías ni resonancias.'],
+    donde: { ruta: RUTA_ECOGRAFIA, pasos: 'Actúa solo al pulsar «Analizar» en las pestañas «Ecografía» y «Ecografía ginecológica».' },
+  },
   plano_anatomico_fetal_planes: {
     grupo: 'obstetricia', red: 'cnn',
     queHace: 'Reconoce qué muestra la imagen: cerebro, abdomen, fémur o tórax fetal, cuello uterino materno u otro. '

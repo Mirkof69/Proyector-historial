@@ -42,9 +42,9 @@ describe('EcografiaGinecologica', () => {
     } });
     render(<EcografiaGinecologica />);
     await elegirImagen();
-    await userEvent.click(screen.getByRole('button', { name: 'Analizar' }));
+    await userEvent.click(screen.getByRole('button', { name: /^(scan )?Analizar$/ }));
     expect(await screen.findByText(/Alarma: rasgos compatibles/)).toBeInTheDocument();
-    expect(screen.getByText(/detectó el 77.0 % de los carcinomas/)).toBeInTheDocument();
+    expect(screen.getByText(/detecta el 77.0 % de los carcinomas/)).toBeInTheDocument();
     expect(screen.getAllByText('Carcinoma seroso de alto grado').length).toBeGreaterThan(0);
     expect(screen.getByText('42.5')).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith('/ia/ginecologia/ovario/', expect.any(FormData), expect.anything());
@@ -57,8 +57,28 @@ describe('EcografiaGinecologica', () => {
     render(<EcografiaGinecologica />);
     await userEvent.click(screen.getByRole('radio', { name: 'Mioma uterino' }));
     await elegirImagen();
-    await userEvent.click(screen.getByRole('button', { name: 'Analizar' }));
+    await userEvent.click(screen.getByRole('button', { name: /^(scan )?Analizar$/ }));
     expect(await screen.findByText(/Eso no descarta que lo haya/)).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith('/ia/ginecologia/mioma/', expect.any(FormData), expect.anything());
+  });
+
+  it('un ovario en «Mioma uterino» no se analiza y dice qué opción elegir', async () => {
+    (api.post as jest.Mock).mockRejectedValue({ response: { status: 422, data: {
+      error: 'Es una ecografía de ovario: Este análisis necesita una ecografía de útero.',
+      rechazo: {
+        aceptada: false, codigo: 'es_ovario', titulo: 'Es una ecografía de ovario',
+        mensaje: 'Este análisis necesita una ecografía de útero.',
+        recomendacion: 'Analícela en la pestaña «Ecografía ginecológica» → «Masa ovárica» u «Ovario poliquístico».',
+        tipo_detectado: 'ovario', confianza: 0.97,
+      },
+    } } });
+    render(<EcografiaGinecologica />);
+    await userEvent.click(screen.getByRole('radio', { name: 'Mioma uterino' }));
+    await elegirImagen();
+    await userEvent.click(screen.getByRole('button', { name: /^(scan )?Analizar$/ }));
+    expect(await screen.findByText('Imagen no analizada: Es una ecografía de ovario')).toBeInTheDocument();
+    expect(screen.getByText(/«Masa ovárica» u «Ovario poliquístico»/)).toBeInTheDocument();
+    expect(screen.getByText(/Detectada como ecografía de ovario \(97 %\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/Recomendación:/)).not.toBeInTheDocument();
   });
 });

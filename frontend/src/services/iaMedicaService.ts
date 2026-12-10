@@ -174,6 +174,29 @@ export interface MetricasPrueba {
   [clave: string]: number;
 }
 
+/** El filtro de entrada del servicio de IA rechazó la imagen: por qué y qué hacer. */
+export interface RechazoImagen {
+  aceptada: false;
+  codigo: string;
+  titulo: string;
+  mensaje: string;
+  recomendacion: string;
+  tipo_detectado?: string;
+  confianza?: number;
+  ancho_px?: number;
+  alto_px?: number;
+  /** Pantalla y opción donde sí se analiza este tipo de imagen. */
+  donde_analizar?: string;
+}
+
+/** Qué análisis pide la pantalla: el filtro comprueba que la imagen sea la que necesita su red. */
+export type AnalisisFiltro = 'fetal' | 'intraparto' | 'ovario' | 'ovario-pco' | 'mioma';
+
+/** Respuesta del filtro de entrada (POST /ecografias/revisar-imagen/). */
+export type RevisionImagen =
+  | { aceptada: true; avisos: string[]; tipo_detectado?: string; confianza?: number }
+  | RechazoImagen;
+
 export interface ResultadoPlano {
   plano: string;
   confianza: number;
@@ -380,6 +403,21 @@ export const iaMedicaService = {
   predecirPesoNacer: async (ecografiaId: number, semanasObjetivo: number): Promise<PrediccionPeso> => {
     const response = await api.post('/ia/prediccion-peso/', {
       ecografia_id: ecografiaId, semanas_objetivo: semanasObjetivo,
+    });
+    return response.data;
+  },
+
+  /** Filtro de entrada: ¿la imagen es del tipo pedido y se lee? Antes de guardarla en el historial. */
+  revisarImagen: async (
+    file: File, ambito: 'obstetrica' | 'ginecologica', analisis?: AnalisisFiltro,
+  ): Promise<RevisionImagen> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('ambito', ambito);
+    if (analisis) formData.append('analisis', analisis);
+    const response = await api.post('/ecografias/revisar-imagen/', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 30000,
     });
     return response.data;
   },

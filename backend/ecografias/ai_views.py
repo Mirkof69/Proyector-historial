@@ -60,8 +60,15 @@ def respuesta_de_error_ia(respuesta) -> Response:
         detalle = cuerpo.get("detail") or cuerpo.get("error") if isinstance(cuerpo, dict) else None
     except ValueError:
         detalle = None
-    detalle = detalle if isinstance(detalle, str) else (str(detalle) if detalle else (respuesta.text or "")[:300])
     codigo = respuesta.status_code
+    # Filtro de entrada: la imagen no es del tipo pedido o no se lee. Viaja
+    # entero para que la pantalla muestre el motivo y qué hacer.
+    if isinstance(detalle, dict) and detalle.get("codigo"):
+        texto = f"{detalle.get('titulo')}: {detalle.get('mensaje')}"
+        if detalle.get("recomendacion"):
+            texto += f" {detalle['recomendacion']}"
+        return Response({"error": texto, "rechazo": detalle}, status=codigo)
+    detalle = detalle if isinstance(detalle, str) else (str(detalle) if detalle else (respuesta.text or "")[:300])
     if 400 <= codigo < 500 or codigo == 503:
         return Response({"error": detalle or "El servicio de IA rechazó la imagen."}, status=codigo)
     return Response({"error": "El servicio de IA falló al procesar la imagen.", "details": detalle},
@@ -543,9 +550,25 @@ def _reenviar_a_red_real(request, ruta: str, datos: dict) -> Response:
         cuerpo = respuesta.json()
     except ValueError:
         cuerpo = {"error": respuesta.text[:300]}
-    if respuesta.status_code != 200 and "detail" in cuerpo:
-        cuerpo = {"error": cuerpo["detail"]}
+    if respuesta.status_code != 200:
+        return respuesta_de_error_ia(respuesta)
     return Response(cuerpo, status=respuesta.status_code)
+
+
+@extend_schema(request=None, responses={200: dict})
+@api_view(["POST"])
+@permission_classes([FetalMedicalPermission])
+def revisar_imagen(request):
+    """Filtro de entrada: ¿la imagen es del tipo pedido y se puede leer?
+
+    Endpoint: POST /api/ecografias/revisar-imagen/  — file, ambito (obstetrica | ginecologica),
+    analisis opcional (fetal | intraparto | ovario | ovario-pco | mioma)
+    La pantalla lo llama ANTES de guardar la imagen en el historial de la paciente.
+    """
+    datos = {"ambito": request.data.get("ambito", "obstetrica")}
+    if request.data.get("analisis"):
+        datos["analisis"] = request.data["analisis"]
+    return _reenviar_a_red_real(request, "/api/revisar-imagen", datos)
 
 
 @extend_schema(request=None, responses={200: dict})

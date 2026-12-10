@@ -29,26 +29,38 @@ export const renderResultBadge = (resultado: string) => {
 
 /** El resultado en una frase: lo primero que lee el médico. */
 export const veredictoDelInforme = (informe: InformeRedesMedidas): {
-  tipo: 'success' | 'warning' | 'error'; titulo: string; detalle: string;
+  tipo: 'success' | 'warning' | 'error'; titulo: string; detalle: string; recomendacion: string;
 } => {
-  const rotulo = informe.version_flujo?.startsWith('ginecologia') ? 'Análisis' : 'Plano';
+  const esGinecologia = !!informe.version_flujo?.startsWith('ginecologia');
+  const rotulo = esGinecologia ? 'Análisis' : 'Plano';
   const plano = `${rotulo}: ${informe.plano.plano} (${(informe.plano.confianza * 100).toFixed(1)} %).`;
-  const apoyo = 'Es apoyo a la decisión: el diagnóstico lo hace el médico.';
   const anomalias = informe.anomalias_cerebrales;
   if (anomalias?.alarma_anomalia) {
     return {
       tipo: 'error',
       titulo: `Posible anomalía: ${anomalias.familia_sospechada_nombre ?? 'revisar con un especialista'}`,
-      detalle: `${plano} Probabilidad de anomalía ${(anomalias.probabilidad_anomalia * 100).toFixed(1)} %. Lo confirma un especialista.`,
+      detalle: `${plano} Probabilidad de anomalía ${(anomalias.probabilidad_anomalia * 100).toFixed(1)} %.`,
+      recomendacion: 'Derivar a medicina fetal para confirmar con un estudio dirigido.',
     };
   }
   if (informe.requiere_revision || informe.resultado === 'requiere_revision') {
-    return { tipo: 'warning', titulo: 'Requiere revisión del médico', detalle: `${plano} ${apoyo}` };
+    return {
+      tipo: 'warning', titulo: 'Requiere revisión del médico', detalle: plano,
+      recomendacion: 'Revise la imagen; si el corte no es claro, repita la captura.',
+    };
   }
   if (informe.resultado?.startsWith('anomalia')) {
-    return { tipo: 'error', titulo: 'Posible anomalía: revisar con un especialista', detalle: `${plano} ${apoyo}` };
+    return {
+      tipo: 'error', titulo: 'Posible anomalía: revisar con un especialista', detalle: plano,
+      recomendacion: 'Derivar a un especialista para confirmar.',
+    };
   }
-  return { tipo: 'success', titulo: 'Sin hallazgos en lo evaluado', detalle: `${plano} ${apoyo}` };
+  return {
+    tipo: 'success', titulo: 'Sin hallazgos en lo evaluado', detalle: plano,
+    recomendacion: esGinecologia
+      ? 'Seguimiento según criterio del especialista. El diagnóstico lo hace el médico.'
+      : 'Continuar con el control prenatal habitual. El diagnóstico lo hace el médico.',
+  };
 };
 
 // Reporte narrativo de IA local (LLM con visión, Ollama). Los campos

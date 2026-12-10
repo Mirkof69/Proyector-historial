@@ -129,13 +129,13 @@ def test_analisis_completo_de_una_cabeza():
 
 
 @hay_todo
-def test_un_plano_sin_red_no_inventa_medidas():
-    """Una imagen negra: el plano será «otro» o de baja confianza; no se inventan medidas."""
+def test_una_imagen_negra_no_se_mide():
+    """Una imagen negra no llega a las redes de medida: el filtro de entrada la rechaza con el motivo."""
     r = cliente.post("/api/analyze", files={"file": ("n.png", _png(Image.new("L", (400, 300), 0)), "image/png")})
-    d = r.json()
-    if d["plano"]["plano"] not in ("cerebro fetal", "tórax fetal", "abdomen fetal"):
-        assert d["medidas"] == {}
-        assert d["hallazgos"]
+    assert r.status_code == 422
+    d = r.json()["detail"]
+    assert d["aceptada"] is False and d["codigo"] in ("imagen_ilegible", "no_es_ecografia", "ecografia_desconocida")
+    assert d["recomendacion"] and "medidas" not in d
 
 
 def test_health_lista_todas_las_redes():

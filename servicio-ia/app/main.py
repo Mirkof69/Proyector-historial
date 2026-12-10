@@ -25,10 +25,14 @@ def precalentar() -> dict:
     from .ecografia_real import ARCHIVO_CEREBRO, ARCHIVO_HC, ARCHIVO_PLANO, redes
     from .biometria import TAREAS_BIOMETRIA, biometria
     from .ginecologia import CLASIFICADORES, ginecologia
+    from .filtro_imagen import ARCHIVO_FILTRO, filtro
     from .segmentacion import TAREAS, segmentacion
 
     imagen = np.zeros((256, 256), dtype=np.uint8)
     cargadas, t0 = [], time.perf_counter()
+    if filtro.disponible():
+        filtro.probabilidades(imagen)
+        cargadas.append(ARCHIVO_FILTRO)
     for nombre, prueba in ((ARCHIVO_PLANO, redes.clasificar_plano), (ARCHIVO_CEREBRO, redes.probabilidades_cerebro),
                            (ARCHIVO_HC, lambda im: redes.medir_circunferencia(im, 0.15))):
         if redes.disponible(nombre):
@@ -88,6 +92,7 @@ async def health(response: Response):
     """
     from .ecografia_real import ARCHIVO_PLANO, redes
     from .biometria import biometria
+    from .filtro_imagen import filtro
     from .ginecologia import ginecologia
     from .segmentacion import segmentacion
 
@@ -98,5 +103,6 @@ async def health(response: Response):
         "status": "healthy" if listo else "unavailable",
         "model_loaded": listo,
         "precalentado": getattr(app.state, "precalentado", None),
-        "redes": redes.estado() | segmentacion.estado() | ginecologia.estado() | biometria.estado(),
+        "redes": redes.estado() | segmentacion.estado() | ginecologia.estado() | biometria.estado()
+        | filtro.estado(),
     }

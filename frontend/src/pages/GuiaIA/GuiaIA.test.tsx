@@ -13,7 +13,7 @@ const EN_SERVICIO = [
   'plano_anatomico_fetal_planes', 'segmentacion_cabeza', 'segmentacion_torax', 'segmentacion_abdomen',
   'biometria_femur', 'biometria_abdomen', 'segmentacion_intraparto', 'anomalias_cerebrales_fetales',
   'circunferencia_cefalica_hc18', 'segmentacion_ovario', 'clasificador_ovario', 'segmentacion_mioma',
-  'clasificador_ovario_pco', 'cardiotocografia', 'peso_nacimiento',
+  'clasificador_ovario_pco', 'cardiotocografia', 'peso_nacimiento', 'filtro_imagen',
 ];
 
 const modelo = (codigo: string, extra: Record<string, unknown> = {}) => ({

@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 @api_view(["POST"])
 @permission_classes([FetalMedicalPermission, EsSoloMedico])
 def angulo_progresion(request):
-    from ecografias.ai_views import obtener_url_ia, preparar_respuesta_ia
+    from ecografias.ai_views import obtener_url_ia, preparar_respuesta_ia, respuesta_de_error_ia
 
     archivo = request.FILES.get("file")
     if not archivo:
@@ -41,8 +41,8 @@ def angulo_progresion(request):
         return Response({"error": "El servicio de IA no responde. Compruebe que está en marcha (puerto 8001)."},
                         status=status.HTTP_503_SERVICE_UNAVAILABLE)
     if r.status_code != 200:
-        detalle = r.json().get("detail") if r.headers.get("content-type", "").startswith("application/json") else r.text
-        return Response({"error": detalle or "No se pudo medir el ángulo."}, status=r.status_code)
+        # Un rechazo del filtro de entrada (422) llega con su motivo y dónde analizar la imagen.
+        return respuesta_de_error_ia(r)
     try:
         from auditoria.models import RegistroAuditoria
 

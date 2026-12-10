@@ -56,13 +56,24 @@ def test_sin_modelo_el_estado_no_revienta(tmp_path):
 
 @hay_modelo
 def test_respuesta_trae_metricas_medidas_y_uso():
+    # Una ecografía real: una imagen lisa ya no llega a la red (el filtro de entrada la rechaza).
+    cat = pd.read_excel(REDES / "catalogo_imagenes.xlsx", sheet_name="Planos")
+    fila = cat[(cat["plano"] == "cerebro fetal") & (cat["particion"] == "prueba")].iloc[0]
     r = cliente.post("/api/anomalias-cerebrales",
-                     files={"file": ("a.png", _png(Image.new("L", (300, 200), 40)), "image/png")})
+                     files={"file": ("c.png", (REDES / fila["ruta"]).read_bytes(), "image/png")})
     assert r.status_code == 200, r.text
     cuerpo = r.json()
     metricas = cuerpo["modelo"]["metricas_prueba"]
     assert "externa_falsos_positivos" in metricas and "solo_roboflow" in metricas
     assert "No es un diagnóstico" in cuerpo["uso"]
+
+
+@hay_modelo
+def test_una_imagen_lisa_se_rechaza_sin_clasificar():
+    r = cliente.post("/api/anomalias-cerebrales",
+                     files={"file": ("a.png", _png(Image.new("L", (300, 200), 40)), "image/png")})
+    assert r.status_code == 422
+    assert r.json()["detail"]["aceptada"] is False
 
 
 @hay_modelo

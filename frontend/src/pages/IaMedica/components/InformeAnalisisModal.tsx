@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  Alert, Button, Col, Descriptions, Divider, Image, List, Modal, Progress, Row, Space, Tag, Typography,
+  Alert, Button, Col, Collapse, Descriptions, Divider, Image, List, Modal, Progress, Row, Space, Tag, Typography,
 } from 'antd';
 import { DownloadOutlined, ExperimentOutlined, FileTextOutlined } from '@ant-design/icons';
 import { InformeRedesMedidas, ReporteNarrativoIA } from '../../../services/iaMedicaService';
@@ -92,7 +92,7 @@ const DatosDelRegistro: React.FC<{ informe: InformeRedesMedidas }> = ({ informe 
 interface ContenidoProps {
   informe: InformeRedesMedidas;
   imagenUrl: string;
-  /** La pantalla ya muestra el plano y el cribado cerebral en sus propias tarjetas. */
+  /** No mostrar el plano ni el cribado cerebral (los muestra quien lo usa). */
   detalleAparte?: boolean;
   reporteNarrativo?: ReporteNarrativoIA | null;
 }
@@ -112,7 +112,12 @@ export const InformeAnalisisContenido: React.FC<ContenidoProps> = ({
 
   return (
     <div className="ia-informe">
-      <Alert type={veredicto.tipo} showIcon message={<Text strong>{veredicto.titulo}</Text>} description={veredicto.detalle} />
+      <Alert type={veredicto.tipo} showIcon message={<Text strong>{veredicto.titulo}</Text>} description={(
+        <>
+          <div>{veredicto.detalle}</div>
+          <div><Text strong>Recomendación: </Text>{veredicto.recomendacion}</div>
+        </>
+      )} />
       <DatosDelRegistro informe={informe} />
       {informe.hallazgos.map((h) => <Alert key={h} type="warning" showIcon message={h} />)}
       <Row gutter={[16, 16]}>
@@ -133,7 +138,7 @@ export const InformeAnalisisContenido: React.FC<ContenidoProps> = ({
               <Divider orientation="left">{informe.version_flujo?.startsWith('ginecologia') ? 'Clasificación' : 'Plano anatómico'}</Divider>
               <Space direction="vertical" className="ia-ancho-completo">
                 <Text strong>{informe.plano.plano} · {(informe.plano.confianza * 100).toFixed(1)} %</Text>
-                {Object.entries(informe.plano.probabilidades).slice(0, 4).map(([p, v]) => (
+                {Object.entries(informe.plano.probabilidades).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p, v]) => (
                   <div key={p}><Text type="secondary">{p}</Text><Progress percent={Math.round(v * 1000) / 10} size="small" /></div>
                 ))}
               </Space>
@@ -159,24 +164,26 @@ export const InformeAnalisisContenido: React.FC<ContenidoProps> = ({
               message={anomalias.alarma_anomalia
                 ? `Cribado cerebral: posible ${anomalias.familia_sospechada_nombre}`
                 : 'Cribado cerebral: sin anomalía visible'}
-              description={`Probabilidad de anomalía ${(anomalias.probabilidad_anomalia * 100).toFixed(1)} %${
-                anomalias.umbral != null ? ` (umbral ${anomalias.umbral * 100} %)` : ''}. Lo confirma un especialista.`} />
+              description={`Probabilidad de anomalía ${(anomalias.probabilidad_anomalia * 100).toFixed(1)} %.`} />
           )}
           {informe.avisos.length > 0 && (
             <List size="small" header={<Text strong>Avisos</Text>} bordered
               dataSource={informe.avisos} renderItem={(a) => <List.Item>{a}</List.Item>} />
           )}
-          <Divider orientation="left">Redes usadas y su fiabilidad medida</Divider>
-          <List size="small" dataSource={informe.modelos_usados} renderItem={(m) => (
-            <List.Item>
-              <Space direction="vertical" size={0}>
-                <Text strong>{m.archivo}</Text>
-                <Text type="secondary">{m.dataset}{m.sha256 ? ` · huella ${m.sha256.slice(0, 12)}` : ''}</Text>
+          <Collapse ghost size="small" items={[{
+            key: 'tecnico',
+            label: 'Detalles técnicos',
+            children: (
+              <Space direction="vertical" size={4}>
+                {informe.modelos_usados.map((m) => (
+                  <Text key={m.archivo} type="secondary">
+                    <Text strong>{m.archivo}</Text> · {m.dataset}{m.sha256 ? ` · huella ${m.sha256.slice(0, 12)}` : ''}
+                  </Text>
+                ))}
+                {informe.tiempo_ms > 0 && <Text type="secondary">Tiempo de análisis: {informe.tiempo_ms} ms</Text>}
               </Space>
-            </List.Item>
-          )} />
-          {informe.informe_texto && <Paragraph type="secondary">{informe.informe_texto}</Paragraph>}
-          {informe.tiempo_ms > 0 && <Text type="secondary">Tiempo de análisis: {informe.tiempo_ms} ms</Text>}
+            ),
+          }]} />
         </Col>
       </Row>
       {reporteNarrativo && renderNarrativeReport(reporteNarrativo)}

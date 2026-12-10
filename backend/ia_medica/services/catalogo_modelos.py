@@ -120,6 +120,11 @@ def _pco(m: dict) -> str:
             "El SOP se diagnostica con los criterios de Rotterdam, no con la imagen")
 
 
+def _filtro(m: dict) -> str:
+    return (f"Reconoce el tipo de imagen en el {_pct(m['exactitud'])} de {_ent(m['imagenes_prueba'])} imágenes "
+            "de prueba (fetal, intraparto, ovario, útero, no es ecografía, ilegible) y manda cada una a su análisis")
+
+
 #: archivo del microservicio → (nombre, tipo, cómo redactar su métrica principal, datos de entrenamiento).
 #: Las cifras salen SIEMPRE de `metricas_prueba` (GET /api/modelos); aquí solo se redactan.
 REDES_IMAGEN = {
@@ -148,6 +153,10 @@ REDES_IMAGEN = {
                             "clasificación de imagen (CNN)", _tipo_ovario, "MMOTU OTU_2d con anatomía patológica"),
     "segmentacion_mioma": ("Mioma uterino (U-Net)", "segmentación (CNN U-Net)", _mioma,
                            "Uterine fibroid ultrasound images (Mendeley n2zcmcypgb)"),
+    "filtro_imagen": ("Filtro de entrada: tipo de imagen y legibilidad (EfficientNet-B0)",
+                      "clasificación de imagen (CNN)", _filtro,
+                      "Ecografías reales de las demás redes + ecografías fetales de otros ecógrafos (web) "
+                      "+ Imagenette (fotografías) + ecografías dañadas"),
     "clasificador_ovario_pco": ("Ovario poliquístico (EfficientNet-B0)", "clasificación de imagen (CNN)", _pco,
                                 "Borna et al. 2025 (ecografías transvaginales)"),
 }

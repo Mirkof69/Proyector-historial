@@ -515,3 +515,32 @@
 .ia-miniatura--vacia {
   color: var(--color-texto-2);
 }
+
+/* Filtro de entrada y ayuda del tamaño de píxel */
+.ia-opciones-verticales {
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-2);
+  margin-top: var(--esp-2);
+}
+
+.ia-etiqueta-grande {
+  font-size: var(--texto-md);
+  padding: var(--esp-1) var(--esp-3);
+}
+
+.ia-ayuda-pixel .ant-collapse-header {
+  padding-inline: 0 !important;
+}
+
+.ia-lista-ayuda {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--esp-1);
+}
+
+.ia-rechazo {
+  margin-bottom: var(--esp-3);
+}

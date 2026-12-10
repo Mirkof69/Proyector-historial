@@ -32,7 +32,7 @@ REDES_EN_SERVICIO = {
     "plano_anatomico_fetal_planes", "segmentacion_cabeza", "segmentacion_torax", "segmentacion_abdomen",
     "biometria_femur", "biometria_abdomen", "segmentacion_intraparto", "anomalias_cerebrales_fetales",
     "circunferencia_cefalica_hc18", "segmentacion_ovario", "clasificador_ovario", "segmentacion_mioma",
-    "clasificador_ovario_pco",
+    "clasificador_ovario_pco", "filtro_imagen",
 }
 
 
@@ -72,6 +72,7 @@ class CatalogoCompletoTest(SimpleTestCase):
             "clasificador_ovario": ["68,6 %", "7 de 13", "97,6 %", "no descarta"],
             "segmentacion_mioma": ["96,9 %", "no sirve para descartarlo"],
             "clasificador_ovario_pco": ["80,0 %", "Rotterdam"],
+            "filtro_imagen": ["99,9 %", "6.335", "ilegible", "intraparto"],
         }
         for codigo, trozos in esperado.items():
             for t in trozos:
@@ -184,6 +185,16 @@ class EndpointsTest(TestCase):
         r = self._post_analisis(503, {"detail": "Falta segmentacion_cabeza.pth"})
         self.assertEqual(r.status_code, 503)
         self.assertIn("segmentacion_cabeza", r.json()["error"])
+
+    def test_imagen_rechazada_por_el_filtro_llega_como_422_con_el_motivo(self):
+        """El filtro de entrada rechaza la imagen: la pantalla recibe el motivo y qué hacer."""
+        rechazo = {"aceptada": False, "codigo": "es_ginecologica", "titulo": "Es una ecografía ginecológica",
+                   "mensaje": "Este análisis es para otro tipo de ecografía.",
+                   "recomendacion": "Analícela en la pestaña «Ecografía ginecológica»."}
+        r = self._post_analisis(422, {"detail": rechazo})
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(r.json()["rechazo"]["codigo"], "es_ginecologica")
+        self.assertIn("Es una ecografía ginecológica", r.json()["error"])
 
     def test_fallo_interno_del_microservicio_es_502(self):
         r = self._post_analisis(500, {"detail": "Traceback..."})
